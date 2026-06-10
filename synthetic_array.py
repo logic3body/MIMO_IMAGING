@@ -53,3 +53,62 @@ def estimate_target_position(echo: np.ndarray, cfg: RadarConfig,
     target_y = peak_range * np.cos(peak_az_rad)
 
     return target_x, target_y
+
+
+def compute_phase_compensation(cfg: RadarConfig, positions: np.ndarray,
+                                target_x: float, target_y: float) -> np.ndarray:
+    """
+    Compute phase compensation factors for each radar position.
+
+    Compensates propagation phase difference relative to position 0,
+    so all echoes are coherent for the target at (target_x, target_y).
+
+    Parameters:
+        cfg: radar config (for wavelength)
+        positions: array of radar x-positions
+        target_x, target_y: target position for compensation
+
+    Returns:
+        comp_factors: complex array of shape (n_positions,), compensation factors e^{-j*Delta_phi}
+    """
+    n_pos = len(positions)
+    comp_factors = np.ones(n_pos, dtype=np.complex128)
+
+    # Reference: position 0
+    R0 = np.sqrt((target_x - positions[0])**2 + target_y**2)
+    phi0 = 4 * np.pi * R0 / cfg.lam
+
+    for i in range(1, n_pos):
+        Ri = np.sqrt((target_x - positions[i])**2 + target_y**2)
+        phi_i = 4 * np.pi * Ri / cfg.lam
+        delta_phi = phi_i - phi0
+        comp_factors[i] = np.exp(-1j * delta_phi)
+
+    return comp_factors
+
+
+def fuse_echoes(echo_list: List[np.ndarray], comp_factors: np.ndarray,
+                arr: MIMOArray, positions: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Phase-compensate and concatenate echoes from all positions.
+
+    Parameters:
+        echo_list: list of echo matrices, each shape (Nt, n_virtual)
+        comp_factors: phase compensation factors, shape (n_positions,)
+        arr: MIMO array geometry
+        positions: radar x-positions
+
+    Returns:
+        fused_echo: concatenated echo, shape (Nt, n_positions * n_virtual)
+        fused_virtual_pos: virtual array element positions, shape (n_positions * n_virtual,)
+    """
+    compensated = []
+    for i, echo in enumerate(echo_list):
+        compensated.append(echo * comp_factors[i])
+
+    fused_echo = np.concatenate(compensated, axis=1)
+
+    # Build fused virtual positions
+    fused_virtual_pos = np.concatenate([arr.virtual_pos + pos_x for pos_x in positions])
+
+    return fused_echo, fused_virtual_pos
