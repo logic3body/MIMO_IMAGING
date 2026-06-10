@@ -216,3 +216,76 @@ def form_image(echo: np.ndarray, cfg: RadarConfig, arr: MIMOArray,
     image_db = 10 * np.log10(image + 1e-20)
 
     return image_db, range_axis, az_axis
+
+
+def form_image_synthetic(fused_echo: np.ndarray, cfg: RadarConfig,
+                         fused_virtual_pos: np.ndarray,
+                         sim: SimulationConfig,
+                         method: str = 'music') -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Imaging pipeline for synthetic (non-uniform) virtual array.
+
+    Parameters:
+        fused_echo: concatenated echo from all positions, shape (Nt, n_total_virtual)
+        cfg: radar config
+        fused_virtual_pos: virtual element positions, shape (n_total_virtual,)
+        sim: simulation config
+        method: 'dfft', 'capon', or 'music'
+
+    Returns:
+        image_db: 2D range-azimuth image (dB), shape (n_range, n_az_bins)
+        range_axis: range axis (m)
+        az_axis: azimuth axis (deg)
+    """
+    # Range compression (same as standard)
+    range_profile, range_axis = range_compress_fft(fused_echo, cfg, n_fft=sim.n_range_fft)
+
+    n_range, n_virt = range_profile.shape
+    n_az_bins = sim.n_azimuth_bins
+    az_range_deg = sim.azimuth_deg_range
+
+    az_axis = np.linspace(-az_range_deg / 2, az_range_deg / 2, n_az_bins)
+    az_rad = np.deg2rad(az_axis)
+
+    # Steering matrix using actual (non-uniform) element positions
+    steering = np.exp(-1j * 2 * np.pi * fused_virtual_pos[:, None] * np.sin(az_rad)[None, :] / cfg.lam)
+
+    if method == 'dfft':
+        image_complex = steering.conj().T @ range_profile.T
+        image = np.abs(image_complex.T) ** 2
+
+    elif method == 'capon':
+        diag_load = 0.01
+        image = np.zeros((n_range, n_az_bins))
+        for r_idx in range(n_range):
+            x = range_profile[r_idx, :]
+            R = np.outer(x, x.conj()) + diag_load * np.eye(n_virt)
+            try:
+                R_inv = np.linalg.inv(R)
+            except np.linalg.LinAlgError:
+                R_inv = np.linalg.pinv(R)
+            for a_idx in range(n_az_bins):
+                a = steering[:, a_idx]
+                Ra = R_inv @ a
+                denom = np.real(a.conj() @ Ra)
+                image[r_idx, a_idx] = 1.0 / max(denom, 1e-20)
+
+    elif method == 'music':
+        n_sources = 3
+        image = np.zeros((n_range, n_az_bins))
+        for r_idx in range(n_range):
+            x = range_profile[r_idx, :]
+            R = np.outer(x, x.conj())
+            eigvals, eigvecs = np.linalg.eigh(R)
+            idx = np.argsort(eigvals)[::-1]
+            eigvecs = eigvecs[:, idx]
+            En = eigvecs[:, n_sources:]
+            for a_idx in range(n_az_bins):
+                a = steering[:, a_idx]
+                proj = En.conj().T @ a
+                image[r_idx, a_idx] = 1.0 / max(np.real(proj.conj() @ proj), 1e-20)
+    else:
+        raise ValueError(f"Unknown method: {method}")
+
+    image_db = 10 * np.log10(image + 1e-20)
+    return image_db, range_axis, az_axis
