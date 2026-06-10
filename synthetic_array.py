@@ -112,3 +112,96 @@ def fuse_echoes(echo_list: List[np.ndarray], comp_factors: np.ndarray,
     fused_virtual_pos = np.concatenate([arr.virtual_pos + pos_x for pos_x in positions])
 
     return fused_echo, fused_virtual_pos
+
+
+def pga_autofocus(fused_echo: np.ndarray, cfg: RadarConfig,
+                  fused_virtual_pos: np.ndarray,
+                  n_fft: int = 2048, max_iter: int = 20,
+                  convergence_thresh: float = 1e-3) -> Tuple[np.ndarray, List[float]]:
+    """
+    Phase Gradient Autofocus (PGA) for residual phase error correction.
+
+    Iteratively estimates and corrects phase errors across virtual channels
+    by analyzing the azimuth response at each range cell.
+
+    Parameters:
+        fused_echo: fused echo, shape (Nt, n_virtual)
+        cfg: radar config
+        fused_virtual_pos: virtual element positions
+        n_fft: range FFT size
+        max_iter: maximum iterations
+        convergence_thresh: convergence threshold (rad)
+
+    Returns:
+        corrected_echo: phase-corrected fused echo
+        convergence_history: list of phase correction magnitude changes per iteration
+    """
+    n_virt = fused_echo.shape[1]
+    corrected_echo = fused_echo.copy()
+    convergence_history = []
+
+    # Total accumulated phase correction
+    total_phase_correction = np.zeros(n_virt)
+
+    for iteration in range(max_iter):
+        # Range compression
+        range_profile, range_axis = range_compress_fft(corrected_echo, cfg, n_fft=n_fft)
+
+        # Find range cells with significant energy
+        range_power = np.sum(np.abs(range_profile)**2, axis=1)
+        threshold = np.max(range_power) * 0.1  # -10 dB
+        significant_bins = np.where(range_power > threshold)[0]
+
+        if len(significant_bins) == 0:
+            break
+
+        # Estimate phase gradient from azimuth response
+        phase_gradient = np.zeros(n_virt)
+
+        for r_idx in significant_bins:
+            # Azimuth response via DFFT
+            snapshot = range_profile[r_idx, :]
+            # Simple DFFT across virtual channels
+            az_response = np.fft.fft(snapshot, n=n_virt * 4)
+            az_power = np.abs(az_response)**2
+
+            # Find peak and shift to center
+            peak_idx = np.argmax(az_power)
+            # Circular shift to center
+            shift = len(az_response) // 2 - peak_idx
+            az_response_shifted = np.roll(az_response, shift)
+
+            # Window around peak
+            window_half = n_virt
+            center = len(az_response) // 2
+            start = max(0, center - window_half)
+            end = min(len(az_response), center + window_half)
+            windowed = az_response_shifted[start:end]
+
+            # IFFT back to get phase across channels
+            channel_signal = np.fft.ifft(windowed, n=n_virt * 4)[:n_virt]
+
+            # Phase gradient: angle of conjugate product between adjacent channels
+            for ch in range(n_virt - 1):
+                phase_gradient[ch] += np.angle(channel_signal[ch+1] * np.conj(channel_signal[ch]))
+
+        # Normalize
+        phase_gradient /= len(significant_bins)
+
+        # Integrate to get phase correction
+        new_correction = np.cumsum(phase_gradient)
+
+        # Check convergence
+        change = np.max(np.abs(new_correction - total_phase_correction))
+        convergence_history.append(change)
+
+        if change < convergence_thresh:
+            break
+
+        total_phase_correction = new_correction
+
+        # Apply correction
+        correction_factors = np.exp(-1j * total_phase_correction)
+        corrected_echo = fused_echo * correction_factors[np.newaxis, :]
+
+    return corrected_echo, convergence_history
