@@ -1,0 +1,58 @@
+============================================================
+MIMO Radar Synthetic Virtual Array Simulation
+============================================================
+Radar: 77 GHz, BW=768 MHz
+Physical array: 8 virtual channels
+Positions: 10 x 10 cm spacing
+Synthetic array: 80 virtual channels
+Beamforming: MUSIC
+Autofocus: ON
+Scene: 4 targets
+------------------------------------------------------------
+TargetScene: 4 targets
+  T1: x=0.000 m, y=3.000 m, rcs=1.00
+  T2: x=0.500 m, y=5.000 m, rcs=0.80
+  T3: x=-0.300 m, y=7.000 m, rcs=1.20
+  T4: x=0.800 m, y=4.000 m, rcs=0.60
+------------------------------------------------------------
+
+[Step 1] Simulating echoes...
+  Position 1: x=0.000 m, echo shape (512, 8)
+  Position 2: x=0.100 m, echo shape (512, 8)
+  Position 3: x=0.200 m, echo shape (512, 8)
+  Position 4: x=0.300 m, echo shape (512, 8)
+  Position 5: x=0.400 m, echo shape (512, 8)
+  Position 6: x=0.500 m, echo shape (512, 8)
+  Position 7: x=0.600 m, echo shape (512, 8)
+  Position 8: x=0.700 m, echo shape (512, 8)
+  Position 9: x=0.800 m, echo shape (512, 8)
+  Position 10: x=0.900 m, echo shape (512, 8)
+
+[Step 2] Estimating dominant target position...
+  Estimated target: (-0.301, 6.976) m
+
+[Step 3] Phase compensation and echo fusion...
+  Fused echo shape: (512, 80)
+  Fused array aperture: 91.0 cm
+
+[Step 4] Synthetic array imaging (no autofocus)...
+  Image shape: (2048, 256)  (12.8 s)
+
+[Step 5] Incoherent fusion baseline...
+
+[Step 6] PGA Autofocus...
+  Iterations: 20  (0.1 s)
+  Convergence: ['124.3388', '2.9974', '5.5936', '3.5175', '2.6573', '4.4804', '4.9595', '2.8843', '3.4198', '5.1783', '5.9137', '6.3173', '6.5608', '7.3479', '6.0854', '5.3997', '7.6421', '6.8132', '2.8541', '3.2989']
+
+[Step 7] Saving results...
+  Saved: results/synthetic_results.npz
+
+[Step 8] Generating visualizations...
+  Saved: results/synthetic_doa_comparison.png
+  Saved: results/synthetic_image_comparison.png
+  Saved: results/synthetic_autofocus_convergence.png
+  Saved: results/synthetic_incoherent_vs_coherent.png
+
+============================================================
+Simulation complete. Total time: 37.5 s
+============================================================
