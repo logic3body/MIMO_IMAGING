@@ -221,7 +221,8 @@ def form_image(echo: np.ndarray, cfg: RadarConfig, arr: MIMOArray,
 def form_image_synthetic(fused_echo: np.ndarray, cfg: RadarConfig,
                          fused_virtual_pos: np.ndarray,
                          sim: SimulationConfig,
-                         method: str = 'music') -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+                         method: str = 'music',
+                         window: bool = True) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Imaging pipeline for synthetic (non-uniform) virtual array.
 
@@ -237,8 +238,9 @@ def form_image_synthetic(fused_echo: np.ndarray, cfg: RadarConfig,
         range_axis: range axis (m)
         az_axis: azimuth axis (deg)
     """
-    # Range compression (same as standard)
-    range_profile, range_axis = range_compress_fft(fused_echo, cfg, n_fft=sim.n_range_fft)
+    # Range compression with optional windowing
+    range_profile, range_axis = range_compress_fft(fused_echo, cfg, n_fft=sim.n_range_fft,
+                                                    window=window)
 
     n_range, n_virt = range_profile.shape
     n_az_bins = sim.n_azimuth_bins
@@ -246,6 +248,19 @@ def form_image_synthetic(fused_echo: np.ndarray, cfg: RadarConfig,
 
     az_axis = np.linspace(-az_range_deg / 2, az_range_deg / 2, n_az_bins)
     az_rad = np.deg2rad(az_axis)
+
+    # Apply spatial tapering window to suppress grating lobes from sparse array
+    if window:
+        # Tukey window (tapered cosine) across virtual channels
+        # alpha=0.5 gives good trade-off between mainlobe width and sidelobe suppression
+        alpha = 0.5
+        n = n_virt
+        w = np.ones(n)
+        n_taper = int(np.floor(alpha * n / 2))
+        for i in range(n_taper):
+            w[i] = 0.5 * (1 + np.cos(np.pi * (2 * i / (alpha * n) - 1)))
+            w[n - 1 - i] = w[i]
+        range_profile = range_profile * w[np.newaxis, :]
 
     # Steering matrix using actual (non-uniform) element positions
     steering = np.exp(-1j * 2 * np.pi * fused_virtual_pos[:, None] * np.sin(az_rad)[None, :] / cfg.lam)
@@ -271,11 +286,13 @@ def form_image_synthetic(fused_echo: np.ndarray, cfg: RadarConfig,
                 image[r_idx, a_idx] = 1.0 / max(denom, 1e-20)
 
     elif method == 'music':
-        n_sources = 3
+        # For sparse arrays, use more signal subspace dimensions to suppress grating lobes
+        n_sources = min(6, n_virt // 2)
+        diag_load = 0.01
         image = np.zeros((n_range, n_az_bins))
         for r_idx in range(n_range):
             x = range_profile[r_idx, :]
-            R = np.outer(x, x.conj())
+            R = np.outer(x, x.conj()) + diag_load * np.eye(n_virt)
             eigvals, eigvecs = np.linalg.eigh(R)
             idx = np.argsort(eigvals)[::-1]
             eigvecs = eigvecs[:, idx]

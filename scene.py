@@ -66,14 +66,19 @@ class TargetScene:
 def create_default_scene() -> TargetScene:
     """
     Create a default test scene with 4 point targets.
-    Targets are placed at various downrange distances and cross-range offsets.
+
+    Layout designed to test azimuth resolution:
+    - T1 & T2: same range (3 m), small azimuth separation (0.1 m ≈ 1.9°)
+    - T3: same azimuth as T1, different range (5 m)
+    - T4: same azimuth as T1, far range (7 m)
+
+    Coordinate system: x = cross-range, y = downrange (radar looks along +y)
     """
     scene = TargetScene()
-    # Four targets at different positions
-    scene.add_target(x=0.0,   y=3.0,  rcs=1.0,  name='T1')  # Boresight, 3 m
-    scene.add_target(x=0.5,   y=5.0,  rcs=0.8,  name='T2')  # Right, 5 m
-    scene.add_target(x=-0.3,  y=7.0,  rcs=1.2,  name='T3')  # Left, 7 m
-    scene.add_target(x=0.8,   y=4.0,  rcs=0.6,  name='T4')  # Far right, 4 m
+    scene.add_target(x=0.0,   y=3.0,  rcs=1.0,  name='T1')  # Reference, boresight
+    scene.add_target(x=0.1,   y=3.0,  rcs=1.0,  name='T2')  # Same range as T1, 0.1m right
+    scene.add_target(x=0.0,   y=5.0,  rcs=1.0,  name='T3')  # Same azimuth as T1, 5 m
+    scene.add_target(x=0.0,   y=7.0,  rcs=1.0,  name='T4')  # Same azimuth as T1, 7 m
     return scene
 
 

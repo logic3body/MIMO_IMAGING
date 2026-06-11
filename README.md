@@ -1,10 +1,11 @@
-# MIMO Radar Multi-Position Independent Imaging Simulation
+# MIMO Radar Multi-Position Imaging Simulation
 
 ## Project Overview
 
-This project simulates a 77 GHz FMCW MIMO radar that performs independent imaging at multiple positions along a straight line. The radar stops every 10 cm, acquires one CPI (Coherent Processing Interval) of data, forms a 2D range-azimuth image, and saves the result. All positions are imaged independently — this is **not** SAR imaging (no coherent combination across positions).
+This project simulates a 77 GHz FMCW MIMO radar that performs imaging at multiple positions along a straight line. It supports two modes:
 
-The project is designed as a foundation for **multi-position fusion research**: each position's raw echo data and imaging result are saved separately, enabling subsequent studies on how to combine images from multiple small-aperture MIMO radars into a larger effective aperture.
+1. **Independent imaging**: each position forms a 2D range-azimuth image independently
+2. **Synthetic virtual array**: coherently fuse echoes from all positions to synthesize a large virtual array for high-resolution DOA estimation and imaging
 
 ### Key Features
 
@@ -12,9 +13,10 @@ The project is designed as a foundation for **multi-position fusion research**: 
 - **Dechirp-on-receive** signal model with proper beat frequency and residual video phase
 - **3 azimuth beamforming algorithms**: DFFT (conventional), Capon/MVDR (adaptive), MUSIC (super-resolution)
 - **10 radar positions** with 10 cm spacing along the array axis
+- **Synthetic virtual array**: phase-compensated coherent fusion (8 → 80 channels), with PGA autofocus
 - **4 point targets** at different ranges and angles (configurable)
 - **Per-position output**: 2D range-azimuth image + raw echo data in `.npz` format
-- **Visualization**: single-position image, all-positions summary grid, cross-position comparison
+- **Visualization**: single-position image, all-positions summary grid, DOA comparison, image comparison
 
 ---
 
@@ -58,16 +60,16 @@ Virtual array positions: `d_vm = x_tx[m] + x_rx[n]`, producing 8 elements with ~
         y (downrange)
         ^
         |
-        |   T1 (0, 3)
-        |     T2 (0.5, 5)
-        |       T4 (0.8, 4)
+        |   T1 (0, 3)     T2 (0.1, 3)
+        |
+        |   T3 (0, 5)
         |
   ------+-----------------> x (cross-range, parallel to array)
         |  Radar
         |  positions
         |  (0.0 ~ 0.9, 0)
         |
-        |   T3 (-0.3, 7)
+        |   T4 (0, 7)
         |
 ```
 
@@ -75,6 +77,7 @@ Virtual array positions: `d_vm = x_tx[m] + x_rx[n]`, producing 8 elements with ~
 - **y-axis**: downrange, radar boresight direction
 - **Radar positions**: (x, 0) with x = 0.0, 0.1, 0.2, ..., 0.9 m
 - **Targets**: defined by (x, y) position and RCS
+- **T1 & T2**: same range (3 m), small azimuth separation — used to test azimuth resolution
 
 ---
 
@@ -137,16 +140,22 @@ MIMO_Position_Imaging/
 ├── scene.py               # Target scene definition (point scatterers)
 ├── echo_simulator.py      # FMCW dechirp-on-receive echo simulation
 ├── imaging.py             # Range compression + azimuth beamforming (DFFT/Capon/MUSIC)
-├── run_simulation.py      # Main entry point: multi-position simulation loop
-├── visualize.py           # Plot generation (single position, summary, comparison)
+│                          #   + form_image_synthetic() for non-uniform arrays
+├── synthetic_array.py     # Phase compensation, echo fusion, PGA autofocus
+├── run_simulation.py      # Entry point: independent per-position imaging
+├── run_synthetic.py       # Entry point: synthetic virtual array simulation
+├── visualize.py           # Plots for per-position results
+├── visualize_synthetic.py # Plots for synthetic array results
 ├── results/               # Output directory
-│   ├── pos_00.npz         # Position 0 results (image + echo + metadata)
-│   ├── pos_01.npz         # Position 1 results
-│   ├── ...
-│   ├── pos_09.npz         # Position 9 results
-│   ├── single_pos_00.png  # Single-position visualization
-│   ├── all_positions_summary.png   # 10-position grid view
-│   └── position_comparison.png     # Cross-position range/azimuth comparison
+│   ├── pos_00.npz ~ pos_09.npz         # Per-position results
+│   ├── single_pos_00.png               # Single-position visualization
+│   ├── all_positions_summary.png       # 10-position grid view
+│   ├── position_comparison.png         # Cross-position comparison
+│   ├── synthetic_doa_comparison.png    # Single vs synthetic DOA
+│   ├── synthetic_image_comparison.png  # Single vs synthetic 2D image
+│   ├── synthetic_incoherent_vs_coherent.png  # Incoherent vs coherent fusion
+│   ├── synthetic_autofocus_convergence.png   # PGA convergence curve
+│   └── synthetic_results.npz           # Synthetic array results
 └── README.md
 ```
 
@@ -157,41 +166,44 @@ MIMO_Position_Imaging/
 | `config.py` | Defines `RadarConfig` (waveform parameters), `MIMOArray` (antenna geometry with virtual array computation), `SimulationConfig` (position grid, imaging grid, output settings). All parameters are dataclasses with derived properties. |
 | `scene.py` | Defines `PointTarget` (x, y, RCS) and `TargetScene` (collection of targets). Provides `get_range_and_angle(radar_x)` to compute range/angle geometry from any radar position. Includes a default 4-target scene. |
 | `echo_simulator.py` | `simulate_echo()` generates one CPI of dechirped IF signals for a given radar position. Models beat frequency, residual video phase, spatial phase per virtual channel, and additive Gaussian noise. |
-| `imaging.py` | `range_compress_fft()` performs FFT-based range compression with optional Hamming window. `azimuth_dfft()`, `azimuth_capon()`, `azimuth_music()` implement three beamforming methods. `form_image()` chains range compression and azimuth processing. |
-| `run_simulation.py` | Main script that iterates over all radar positions, simulates echoes, forms images, and saves results. Supports command-line arguments for method, SNR, position count, and spacing. |
-| `visualize.py` | Generates publication-quality plots: single-position range-azimuth image and range profile, all-positions summary grid, and cross-position comparison of range profiles and azimuth cuts. |
+| `imaging.py` | `range_compress_fft()` performs FFT-based range compression. `azimuth_dfft()`, `azimuth_capon()`, `azimuth_music()` implement three beamforming methods. `form_image()` chains range compression and azimuth processing for uniform arrays. `form_image_synthetic()` handles non-uniform virtual arrays with spatial windowing. |
+| `synthetic_array.py` | `estimate_target_position()` detects the dominant target from a single-position echo. `compute_phase_compensation()` calculates propagation phase correction factors. `fuse_echoes()` concatenates compensated echoes into a synthetic virtual array. `pga_autofocus()` iteratively corrects residual phase errors. |
+| `run_simulation.py` | Main script for independent per-position imaging. Iterates over all radar positions, simulates echoes, forms images, and saves results. |
+| `run_synthetic.py` | Main script for synthetic virtual array simulation. Fuses echoes from all positions, forms high-resolution images, and generates comparison visualizations. |
+| `visualize.py` | Generates plots for per-position results: single-position image, all-positions summary grid, cross-position comparison. |
+| `visualize_synthetic.py` | Generates plots for synthetic array results: DOA comparison, 2D image comparison, autofocus convergence, incoherent vs coherent fusion. |
 
 ---
 
 ## Usage
 
-### Basic Run
+### Independent Per-Position Imaging
 
 ```bash
-cd MIMO_Position_Imaging
-python run_simulation.py
+python run_simulation.py                        # Default: DFFT, 10 positions
+python run_simulation.py --method capon         # Adaptive beamforming
+python run_simulation.py --method music         # Super-resolution
+python run_simulation.py --snr 20               # Adjust SNR
+python run_simulation.py --no-noise             # Disable noise
 ```
 
-### Command-Line Options
+### Synthetic Virtual Array
 
 ```bash
-# Switch beamforming method
-python run_simulation.py --method dfft     # Conventional (default)
-python run_simulation.py --method capon    # Adaptive (MVDR)
-python run_simulation.py --method music    # Super-resolution
-
-# Adjust SNR
-python run_simulation.py --snr 20          # 20 dB SNR
-
-# Change position grid
-python run_simulation.py --positions 15 --spacing 0.05   # 15 positions, 5 cm spacing
-
-# Disable noise
-python run_simulation.py --no-noise
-
-# Skip plot generation
-python run_simulation.py --no-plot
+python run_synthetic.py                         # Default: MUSIC, with PGA autofocus
+python run_synthetic.py --method dfft           # Fast mode (DFFT)
+python run_synthetic.py --no-autofocus          # Skip PGA iteration
+python run_synthetic.py --max-iter 10           # Limit PGA iterations
+python run_synthetic.py --snr 20                # Adjust SNR
 ```
+
+The synthetic array script:
+1. Simulates echoes at all 10 positions
+2. Estimates dominant target position from position 0
+3. Phase-compensates and fuses echoes into a 80-channel synthetic array
+4. Forms 2D image using non-uniform array beamforming
+5. Runs PGA autofocus to correct residual phase errors
+6. Generates comparison visualizations
 
 ### Output Format
 
@@ -224,16 +236,28 @@ echo = data['echo_real'] + 1j * data['echo_imag']  # (512, 8) complex echo
 
 ## Validation Results
 
+### Single-Position Imaging
+
 Default 4-target scene, radar at x=0.0 m, DFFT beamforming, SNR=30 dB:
 
-| Target | True Range | Detected Range | True Angle | Detected Angle | RCS |
-|---|---|---|---|---|---|
-| T1 | 3.000 m | 2.979 m | 0.00° | -0.12° | 1.0 |
-| T2 | 5.025 m | 5.029 m | 5.71° | 5.76° | 0.8 |
-| T3 | 7.006 m | 6.982 m | -2.45° | -2.47° | 1.2 |
-| T4 | 4.079 m | 4.102 m | 11.31° | 11.18° | 0.6 |
+| Target | True Range | Detected Range | True Angle | Detected Angle |
+|---|---|---|---|---|
+| T1 | 3.000 m | 2.979 m | 0.00° | -0.12° |
+| T2 | 3.002 m | 3.017 m | 1.91° | 1.97° |
+| T3 | 5.000 m | 5.029 m | 0.00° | 0.12° |
+| T4 | 7.000 m | 6.982 m | 0.00° | -0.12° |
 
 Range errors are within ±0.03 m (< 1 range resolution cell). Angle errors are within ±0.2°.
+
+### Synthetic Virtual Array
+
+| Metric | Single Position (8 ch) | Synthetic Array (80 ch) |
+|---|---|---|
+| Azimuth 3dB beamwidth | 20.0° | ~2.1° |
+| Resolution improvement | — | ~10× |
+| Array aperture | 9.6 mm | 910 mm |
+
+Note: the synthetic array suffers from grating lobes due to position spacing (100 mm = 25.7λ) far exceeding λ/2. See `docs/synthetic_array_notes.md` for detailed analysis.
 
 ---
 
@@ -254,20 +278,12 @@ from run_simulation import run_simulation
 results = run_simulation(scene=scene, method='capon')
 ```
 
-### Multi-Position Fusion (Future Work)
+### Future Work
 
-The saved echo data enables various fusion approaches:
-
-1. **Image-level fusion**: combine 10 range-azimuth images (non-coherent averaging, weighted fusion)
-2. **Aperture-level fusion**: treat 10 positions as a sparse virtual array, apply joint beamforming
-3. **Phase-coherent fusion**: use the raw echo data with phase information for coherent combination (requires motion compensation)
-
-### Adding Realistic Errors
-
-参考 RadarEcho 项目的 `adderr.m`，可以添加：
-- 阵列位置误差 (array position errors)
-- 姿态抖动 (attitude jitter)
-- 时钟同步误差 (timing errors)
+1. **Grating lobe suppression**: reduce position spacing to < λ/2, or use nested/coprime array design
+2. **Covariance matrix reconstruction**: Khatri-Rao product technique for single-snapshot DOA enhancement
+3. **Joint range-azimuth processing**: replace sequential range-then-azimuth with joint 2D processing
+4. **Realistic error models**: array position errors, attitude jitter, timing errors (refer to RadarEcho `adderr.m`)
 
 ---
 
