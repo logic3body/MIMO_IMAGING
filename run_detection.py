@@ -9,7 +9,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from scene import create_default_scene
-from target_detector import detect_targets
+from target_detector import detect_targets, model_selection_detect
 
 
 def print_results(result: dict, scene=None):
@@ -112,19 +112,31 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Target detection from radar images')
     parser.add_argument('--input-dir', type=str, default='results/per_position',
                         help='Input directory with pos_XX.npz files')
+    parser.add_argument('--method', type=str, default='peak',
+                        choices=['peak', 'model'],
+                        help='Detection method: peak (simple) or model (BIC super-resolution)')
     parser.add_argument('--threshold', type=float, default=-10.0,
-                        help='Detection threshold in dB')
+                        help='Detection threshold in dB (peak method only)')
     parser.add_argument('--cluster-dist', type=float, default=0.5,
-                        help='Clustering distance in meters')
+                        help='Clustering distance in meters (peak method only)')
+    parser.add_argument('--target-range', type=float, default=3.0,
+                        help='Target downrange distance in meters (model method only)')
+    parser.add_argument('--max-targets', type=int, default=2,
+                        help='Max targets to consider (model method only)')
     parser.add_argument('--no-plot', action='store_true',
                         help='Skip visualization')
 
     args = parser.parse_args()
 
     # Run detection
-    result = detect_targets(pos_dir=args.input_dir,
-                            threshold_db=args.threshold,
-                            cluster_dist=args.cluster_dist)
+    if args.method == 'peak':
+        result = detect_targets(pos_dir=args.input_dir,
+                                threshold_db=args.threshold,
+                                cluster_dist=args.cluster_dist)
+    elif args.method == 'model':
+        result = model_selection_detect(pos_dir=args.input_dir,
+                                        target_range=args.target_range,
+                                        max_targets=args.max_targets)
 
     # Load ground truth
     scene = create_default_scene()
