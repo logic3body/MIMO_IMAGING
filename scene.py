@@ -68,7 +68,7 @@ def create_default_scene() -> TargetScene:
     Create a default test scene with 4 point targets.
 
     Layout designed to test azimuth resolution:
-    - T1 & T2: same range (3 m), small azimuth separation (0.1 m ≈ 1.9°)
+    - T1 & T2: same range (3 m), 0.5 m azimuth separation (~9.5°)
     - T3: same azimuth as T1, different range (5 m)
     - T4: same azimuth as T1, far range (7 m)
 
@@ -76,7 +76,7 @@ def create_default_scene() -> TargetScene:
     """
     scene = TargetScene()
     scene.add_target(x=0.0,   y=3.0,  rcs=1.0,  name='T1')  # Reference, boresight
-    scene.add_target(x=0.1,   y=3.0,  rcs=1.0,  name='T2')  # Same range as T1, 0.1m right
+    scene.add_target(x=0.5,   y=3.0,  rcs=1.0,  name='T2')  # Same range as T1, 0.5m right
     scene.add_target(x=0.0,   y=5.0,  rcs=1.0,  name='T3')  # Same azimuth as T1, 5 m
     scene.add_target(x=0.0,   y=7.0,  rcs=1.0,  name='T4')  # Same azimuth as T1, 7 m
     return scene

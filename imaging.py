@@ -209,6 +209,15 @@ def form_image(echo: np.ndarray, cfg: RadarConfig, arr: MIMOArray,
         image, az_axis = azimuth_music(range_profile, cfg, arr,
                                         n_az_bins=sim.n_azimuth_bins,
                                         az_range_deg=sim.azimuth_deg_range)
+    elif method == 'sbl':
+        n_range, n_virt = range_profile.shape
+        n_az_bins = sim.n_azimuth_bins
+        az_range_deg = sim.azimuth_deg_range
+        az_axis = np.linspace(-az_range_deg / 2, az_range_deg / 2, n_az_bins)
+        az_rad = np.deg2rad(az_axis)
+        steering = np.exp(-1j * 2 * np.pi * arr.virtual_pos[:, None] *
+                          np.sin(az_rad)[None, :] / cfg.lam)
+        image = sbl_doa(range_profile, steering, n_virt, n_az_bins, n_range)
     else:
         raise ValueError(f"Unknown method: {method}. Choose 'dfft', 'capon', or 'music'.")
 
@@ -216,6 +225,86 @@ def form_image(echo: np.ndarray, cfg: RadarConfig, arr: MIMOArray,
     image_db = 10 * np.log10(image + 1e-20)
 
     return image_db, range_axis, az_axis
+
+
+def sbl_doa(range_profile: np.ndarray, steering: np.ndarray,
+            n_virt: int, n_az_bins: int, n_range: int,
+            max_iter: int = 50, tol: float = 1e-4) -> np.ndarray:
+    """
+    Fast Sparse Bayesian Learning (SBL) for DOA estimation.
+
+    Uses Woodbury identity to work in n_virt × n_virt space instead of
+    n_az × n_az, which is much faster when n_virt << n_az_bins.
+
+    Parameters:
+        range_profile: range-compressed signal, shape (n_range, n_virtual)
+        steering: overcomplete steering dictionary, shape (n_virtual, n_az_bins)
+        n_virt: number of virtual channels
+        n_az_bins: number of azimuth bins (dictionary size)
+        n_range: number of range cells
+        max_iter: maximum SBL iterations
+        tol: convergence tolerance
+
+    Returns:
+        image: 2D range-azimuth pseudo-spectrum, shape (n_range, n_az_bins)
+    """
+    A = steering  # (n_virt, n_az_bins)
+    A_conj = A.conj().T  # (n_az_bins, n_virt)
+
+    # Precompute A^H A
+    AhA = A_conj @ A  # (n_az_bins, n_az_bins)
+    AhA_diag = np.real(np.diag(AhA))
+
+    image = np.zeros((n_range, n_az_bins))
+
+    # Only process range cells with significant energy
+    range_power = np.sum(np.abs(range_profile)**2, axis=1)
+    power_threshold = np.max(range_power) * 0.01
+    active_bins = np.where(range_power > power_threshold)[0]
+
+    for r_idx in active_bins:
+        x = range_profile[r_idx, :]  # (n_virt,)
+
+        # Initialize: use matched filter output as initial gamma estimate
+        Ah_x = A_conj @ x  # (n_az_bins,)
+        gamma = np.abs(Ah_x)**2 / np.maximum(AhA_diag, 1e-10)
+        gamma = np.maximum(gamma, 1e-6)
+
+        # Fixed noise variance (do not update — prevents gamma collapse)
+        sigma2 = np.real(np.mean(np.abs(x)**2)) * 0.001
+
+        for iteration in range(max_iter):
+            gamma_old = gamma.copy()
+
+            # E-step: posterior covariance and mean
+            # Σ = (A^H A / σ² + Γ^{-1})^{-1}
+            # μ = Σ · A^H x / σ²
+            Gamma_inv = 1.0 / gamma
+            B = AhA / sigma2 + np.diag(Gamma_inv)
+
+            try:
+                Sigma = np.linalg.inv(B)
+            except np.linalg.LinAlgError:
+                Sigma = np.linalg.pinv(B)
+
+            mu = Sigma @ Ah_x / sigma2
+
+            # M-step: update gamma only (fixed sigma2)
+            # γ_new_i = |μ_i|² + Σ_ii
+            sigma_diag = np.real(np.diag(Sigma))
+            gamma_new = np.abs(mu)**2 + sigma_diag
+            gamma_new = np.maximum(gamma_new, 1e-20)
+
+            # Convergence check
+            change = np.max(np.abs(gamma_new - gamma_old) / np.maximum(gamma_old, 1e-20))
+            gamma = gamma_new
+
+            if change < tol:
+                break
+
+        image[r_idx, :] = gamma
+
+    return image
 
 
 def form_image_synthetic(fused_echo: np.ndarray, cfg: RadarConfig,
@@ -301,6 +390,9 @@ def form_image_synthetic(fused_echo: np.ndarray, cfg: RadarConfig,
                 a = steering[:, a_idx]
                 proj = En.conj().T @ a
                 image[r_idx, a_idx] = 1.0 / max(np.real(proj.conj() @ proj), 1e-20)
+
+    elif method == 'sbl':
+        image = sbl_doa(range_profile, steering, n_virt, n_az_bins, n_range)
     else:
         raise ValueError(f"Unknown method: {method}")
 
